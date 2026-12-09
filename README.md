@@ -34,7 +34,7 @@ Auch Rohschnitte wie `4.2499999` werden als exakte Dezimalzahl gelesen.
 
 Nur `src/rules.js` ändern: `compensationFactor`, `maxBelowPassMark`, `passMark` und die Liste
 `subjects` (`exam: true` = mit Maturaprüfung). Fächernamen sind optional (`name: null` zeigt nur das Kürzel,
-z.B. bei PS). Achtung: Wenn sich die Fächerliste ändert, ändert sich auch das Format der Teilen-Links.
+z.B. bei der Maturaarbeit). Achtung: Wenn sich die Fächerliste ändert, ändert sich auch das Format der Teilen-Links.
 
 ### Algorithmen
 

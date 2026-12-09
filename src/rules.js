@@ -35,10 +35,10 @@ export const RULES = Object.freeze({
     { id: 'SF', label: 'SF', name: 'Schwerpunktfach', exam: true },
     { id: 'EN', label: 'EN bzw. EF', name: 'Englisch bzw. Ergänzungsfach', exam: true },
 
-    { id: 'PS', label: 'PS', name: null, exam: false },
+    { id: 'PS', label: 'PS', name: 'Physik', exam: false },
     { id: 'GS', label: 'GS', name: 'Geschichte', exam: false },
     { id: 'GG', label: 'GG', name: 'Geografie', exam: false },
-    { id: 'PH', label: 'PH', name: 'Physik', exam: false },
+    { id: 'PH', label: 'PH', name: 'Philosophie', exam: false },
     { id: 'EF', label: 'EF bzw. EN', name: 'Ergänzungsfach bzw. Englisch', exam: false },
     { id: 'BI', label: 'BI', name: 'Biologie', exam: false },
     { id: 'CH', label: 'CH', name: 'Chemie', exam: false },
