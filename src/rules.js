@@ -33,16 +33,33 @@ export const RULES = Object.freeze({
     { id: 'FRIT', label: 'FR/IT', name: 'Französisch / Italienisch', exam: true },
     { id: 'MA', label: 'MA', name: 'Mathematik', exam: true },
     { id: 'SF', label: 'SF', name: 'Schwerpunktfach', exam: true },
-    { id: 'EN', label: 'EN bzw. EF', name: 'Englisch bzw. Ergänzungsfach', exam: true },
+    { id: 'EN', label: 'EN', name: 'Englisch', exam: true },
 
     { id: 'PS', label: 'PS', name: 'Physik', exam: false },
     { id: 'GS', label: 'GS', name: 'Geschichte', exam: false },
     { id: 'GG', label: 'GG', name: 'Geografie', exam: false },
     { id: 'PH', label: 'PH', name: 'Philosophie', exam: false },
-    { id: 'EF', label: 'EF bzw. EN', name: 'Ergänzungsfach bzw. Englisch', exam: false },
+    { id: 'EF', label: 'EF', name: 'Ergänzungsfach', exam: false },
     { id: 'BI', label: 'BI', name: 'Biologie', exam: false },
     { id: 'CH', label: 'CH', name: 'Chemie', exam: false },
     { id: 'MUBG', label: 'MU/BG', name: 'Musik / Bildnerisches Gestalten', exam: false },
     { id: 'MAA', label: 'Maturaarbeit', name: null, exam: false },
   ].map(Object.freeze)),
+
+  /**
+   * Die 5. Maturapruefung ist entweder in Englisch ODER im Ergaenzungsfach.
+   * Beide Faecher haben eine eigene Note; das gewaehlte Fach belegt den
+   * Pruefungs-Platz (examId), das andere den Platz ohne Pruefung (otherId).
+   * Die Wahl aendert nur die Beschriftung, nicht die Rechnung.
+   */
+  examChoice: Object.freeze({
+    examId: 'EN',
+    otherId: 'EF',
+    question: 'Maturaprüfung in',
+    default: 'EN',
+    options: Object.freeze([
+      Object.freeze({ key: 'EN', label: 'EN', name: 'Englisch' }),
+      Object.freeze({ key: 'EF', label: 'EF', name: 'Ergänzungsfach' }),
+    ]),
+  }),
 });

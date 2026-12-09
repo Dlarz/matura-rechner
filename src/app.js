@@ -40,7 +40,19 @@ const fF = (f8) => num(f8 / 8, true);
 const fPts = (h) => num(h / 2, false);
 const signed = (h) => (h > 0 ? `+${fPts(h)}` : h < 0 ? `−${fPts(-h)}` : '0');
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const label = (id) => esc(SUBJ[id].label);
+/* Wahl EN/EF: welches Fach hat die Maturapruefung? (nur Beschriftung) */
+const CHOICE = RULES.examChoice ?? null;
+const CHOICE_KEYS = CHOICE ? CHOICE.options.map((o) => o.key) : [];
+/** Anzeige-Infos (label, name) eines Fachs, abhaengig von der EN/EF-Wahl. */
+function subjInfo(id) {
+  const base = SUBJ[id];
+  if (!CHOICE || (id !== CHOICE.examId && id !== CHOICE.otherId)) return base;
+  const chosen = CHOICE.options.find((o) => o.key === state.examChoice) ?? CHOICE.options[0];
+  const other = CHOICE.options.find((o) => o !== chosen);
+  const pick = id === CHOICE.examId ? chosen : other;
+  return { ...base, label: pick.label, name: pick.name };
+}
+const label = (id) => esc(subjInfo(id).label);
 const plural = (n, one, many) => (n === 1 ? one : many);
 const gradeClass = (h) => (h == null ? '' : h < PM ? 'is-bad' : h > PM ? 'is-good' : 'is-neutral');
 /** "1 Pluspunkt", "1.5 Pluspunkte" (aus Halben) */
@@ -54,7 +66,7 @@ const pos = (note) => Math.max(0, Math.min(100, ((note - RULES.gradeMin) / (RULE
 /* ------------------------------------------------------------------ */
 
 function defaultState() {
-  return { name: '', raw: emptyRaw(), useEntered: false, tab: 'noten', introHidden: false };
+  return { name: '', raw: emptyRaw(), useEntered: false, tab: 'noten', introHidden: false, examChoice: CHOICE?.default ?? null };
 }
 
 function normalizeState(s) {
@@ -63,6 +75,7 @@ function normalizeState(s) {
   st.useEntered = !!s?.useEntered;
   st.introHidden = !!s?.introHidden;
   if (TABS.includes(s?.tab)) st.tab = s.tab;
+  if (CHOICE_KEYS.includes(s?.examChoice)) st.examChoice = s.examChoice;
   for (const subj of RULES.subjects) {
     const r = s?.raw?.[subj.id] ?? {};
     if (subj.exam) {
@@ -134,8 +147,25 @@ function avgInputHtml(subj, kind, labelText, placeholder) {
     </div>`;
 }
 
+/** Auswahl "Maturapruefung in: Englisch | Ergaenzungsfach" (nur im Wahl-Fach). */
+function choiceHtml(subj) {
+  if (!CHOICE || subj.id !== CHOICE.examId) return '';
+  const btns = CHOICE.options.map((o) => {
+    const on = o.key === state.examChoice;
+    return `<button type="button" role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}" data-choice="${o.key}" id="choice-${o.key}">${esc(o.name)}</button>`;
+  }).join('');
+  return `
+    <div class="choice">
+      <span class="field-label" id="choice-label">${esc(CHOICE.question)}</span>
+      <div class="seg" role="radiogroup" aria-labelledby="choice-label">${btns}</div>
+    </div>`;
+}
+
 function buildInputs() {
-  $('#exam-list').innerHTML = EXAMS.map((subj) => `
+  // Beschriftung je nach EN/EF-Wahl
+  const exams = EXAMS.map((s) => subjInfo(s.id));
+  const others = OTHERS.map((s) => subjInfo(s.id));
+  $('#exam-list').innerHTML = exams.map((subj) => `
     <article class="card subject-card" data-subject="${subj.id}" aria-labelledby="${subj.id}-title">
       <header class="subject-head">
         <h3 id="${subj.id}-title" class="subject-title">${subjectTitle(subj)}</h3>
@@ -144,6 +174,7 @@ function buildInputs() {
           <span class="grade-caption">Maturanote</span>
         </div>
       </header>
+      ${choiceHtml(subj)}
       ${avgInputHtml(subj, 'e', 'Erfahrungsnote', 'z.B. 4.37')}
       <p class="exam-label">Prüfungsnoten</p>
       <div class="exam-row">
@@ -153,7 +184,7 @@ function buildInputs() {
       <div data-out="calc"></div>
     </article>`).join('');
 
-  $('#other-list').innerHTML = OTHERS.map((subj) => `
+  $('#other-list').innerHTML = others.map((subj) => `
     <div class="other-row" data-subject="${subj.id}">
       <div class="other-title">${subjectTitle(subj)}</div>
       ${avgInputHtml(subj, 'z', `Zeugnisnote ${esc(subj.label)}`, '–')}
@@ -547,7 +578,7 @@ function renderWorst(values) {
   // 3. Absolut
   const a = w.absolute;
   const rows = a.rows.map((r) => {
-    const sub = SUBJ[r.id];
+    const sub = subjInfo(r.id);
     const fixedS = state.useEntered && state.raw[r.id].s != null;
     const fixedM = state.useEntered && state.raw[r.id].m != null;
     const tie = r.tie ? ` <span class="tie" title="Fachschnitt ${fF(r.f8)} Richtung Prüfung ${r.dir > 0 ? 'aufgerundet' : 'abgerundet'}">${r.dir > 0 ? '↑' : '↓'}</span>` : '';
@@ -785,6 +816,28 @@ function bindEvents() {
       const box = step.closest('.stepper');
       stepExam(box.dataset.id, box.dataset.kind, Number(step.dataset.step));
     }
+  });
+
+  // EN/EF-Wahl: Beschriftungen neu aufbauen, Noten bleiben
+  const pickChoice = (key) => {
+    if (!CHOICE_KEYS.includes(key) || key === state.examChoice) return;
+    state.examChoice = key;
+    buildInputs();
+    fillInputs();
+    changed();
+    $(`#choice-${key}`)?.focus();
+  };
+  main.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-choice]');
+    if (b) pickChoice(b.dataset.choice);
+  });
+  main.addEventListener('keydown', (e) => {
+    const b = e.target.closest('[data-choice]');
+    if (!b || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    e.preventDefault();
+    const i = CHOICE_KEYS.indexOf(b.dataset.choice);
+    const d = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1;
+    pickChoice(CHOICE_KEYS[(i + d + CHOICE_KEYS.length) % CHOICE_KEYS.length]);
   });
 
   $('#intro-close').addEventListener('click', () => {

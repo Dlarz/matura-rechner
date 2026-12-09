@@ -218,6 +218,17 @@ main { padding-top: 18px; padding-bottom: 24px; }
 .grade-select:focus { outline: none; }
 .grade-select option { color: initial; }
 
+.choice { margin: -4px 0 14px; }
+.seg {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px;
+  background: var(--surface-2); border: 1.5px solid var(--border); border-radius: var(--radius-sm);
+}
+.seg button {
+  min-height: 38px; border: 0; border-radius: 9px; background: transparent; color: var(--muted);
+  font: inherit; font-size: 0.9rem; font-weight: 650; cursor: pointer;
+}
+.seg button[aria-checked="true"] { background: var(--surface); color: var(--accent); box-shadow: 0 1px 3px rgb(0 0 0 / 12%); }
+
 /* "So wird gerechnet" */
 .calc { margin-top: 12px; border-top: 1px dashed var(--border); padding-top: 8px; }
 .calc summary {

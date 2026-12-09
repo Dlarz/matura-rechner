@@ -36,6 +36,10 @@ Nur `src/rules.js` ändern: `compensationFactor`, `maxBelowPassMark`, `passMark`
 `subjects` (`exam: true` = mit Maturaprüfung). Fächernamen sind optional (`name: null` zeigt nur das Kürzel,
 z.B. bei der Maturaarbeit). Achtung: Wenn sich die Fächerliste ändert, ändert sich auch das Format der Teilen-Links.
 
+`examChoice` legt fest, dass die 5. Maturaprüfung entweder in Englisch oder im Ergänzungsfach ist. In der App
+wählt man das in der Prüfungsfach-Karte, das andere Fach erscheint dann bei den Fächern ohne Prüfung.
+Die Wahl ändert nur die Beschriftung, nicht die Rechnung.
+
 ### Algorithmen
 
 - **Was brauche ich?**: Für jedes offene Fach werden alle Prüfungssummen von unten durchprobiert (die Maturanote
