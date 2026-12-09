@@ -12,9 +12,11 @@ const PM = RULES.passMark * 2;
 const SUBJ = Object.fromEntries(RULES.subjects.map((s) => [s.id, s]));
 const EXAMS = RULES.subjects.filter((s) => s.exam);
 const OTHERS = RULES.subjects.filter((s) => !s.exam);
+const TOTAL_FIELDS = RULES.subjects.reduce((a, s) => a + (s.exam ? 3 : 1), 0);
+const MAXB = RULES.maxBelowPassMark;
+const FACTOR = RULES.compensationFactor;
 
 const $ = (sel, root = document) => root.querySelector(sel);
-const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 /* ------------------------------------------------------------------ */
 /* Formatierung                                                         */
@@ -36,24 +38,30 @@ const fP = (S) => num(S / 4, true);
 const fF = (f8) => num(f8 / 8, true);
 /** Punkte aus Halben */
 const fPts = (h) => num(h / 2, false);
-const signed = (h) => (h > 0 ? `+${fPts(h)}` : h < 0 ? `−${fPts(-h)}` : '±0');
+const signed = (h) => (h > 0 ? `+${fPts(h)}` : h < 0 ? `−${fPts(-h)}` : '0');
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const label = (id) => esc(SUBJ[id].label);
 const plural = (n, one, many) => (n === 1 ? one : many);
 const gradeClass = (h) => (h == null ? '' : h < PM ? 'is-bad' : h > PM ? 'is-good' : 'is-neutral');
+/** "1 Pluspunkt", "1.5 Pluspunkte" (aus Halben) */
+const plusWord = (h) => `${fPts(h)} ${h === 2 ? 'Pluspunkt' : 'Pluspunkte'}`;
+const minusWord = (h) => `${fPts(h)} ${h === 2 ? 'Mangelpunkt' : 'Mangelpunkte'}`;
+/** Prozent-Position einer Note (1..6) auf der Skala */
+const pos = (note) => Math.max(0, Math.min(100, ((note - RULES.gradeMin) / (RULES.gradeMax - RULES.gradeMin)) * 100));
 
 /* ------------------------------------------------------------------ */
 /* Zustand + Speicher                                                   */
 /* ------------------------------------------------------------------ */
 
 function defaultState() {
-  return { name: '', raw: emptyRaw(), useEntered: false, tab: 'noten' };
+  return { name: '', raw: emptyRaw(), useEntered: false, tab: 'noten', introHidden: false };
 }
 
 function normalizeState(s) {
   const st = defaultState();
   if (typeof s?.name === 'string') st.name = s.name.slice(0, 60);
   st.useEntered = !!s?.useEntered;
+  st.introHidden = !!s?.introHidden;
   if (TABS.includes(s?.tab)) st.tab = s.tab;
   for (const subj of RULES.subjects) {
     const r = s?.raw?.[subj.id] ?? {};
@@ -113,18 +121,16 @@ function stepperHtml(subj, kind) {
     </div>`;
 }
 
-function avgInputHtml(subj, kind, labelText) {
+function avgInputHtml(subj, kind, labelText, placeholder) {
   const id = `${subj.id}-${kind}`;
   return `
     <div class="avg-field">
       <label class="field-label" for="${id}">${labelText}</label>
-      <div class="avg-input">
-        <input id="${id}" class="text-input avg" type="text" inputmode="decimal" autocomplete="off"
-               maxlength="12" placeholder="z.B. 4.5" data-id="${subj.id}" data-kind="${kind}"
-               aria-describedby="${id}-err ${id}-round">
-        <span class="rounded" id="${id}-round" aria-live="off"></span>
-      </div>
+      <input id="${id}" class="text-input avg" type="text" inputmode="decimal" autocomplete="off"
+             maxlength="12" placeholder="${placeholder}" data-id="${subj.id}" data-kind="${kind}"
+             aria-describedby="${id}-err ${id}-note">
       <p class="field-error" id="${id}-err"></p>
+      <p class="field-note" id="${id}-note"></p>
     </div>`;
 }
 
@@ -133,29 +139,32 @@ function buildInputs() {
     <article class="card subject-card" data-subject="${subj.id}" aria-labelledby="${subj.id}-title">
       <header class="subject-head">
         <h3 id="${subj.id}-title" class="subject-title">${subjectTitle(subj)}</h3>
-        <div class="grade-badge" data-out="badge" aria-label="Maturanote">–</div>
+        <div class="grade-box">
+          <div class="grade-badge" data-out="badge">–</div>
+          <span class="grade-caption">Maturanote</span>
+        </div>
       </header>
-      ${avgInputHtml(subj, 'e', 'Erfahrungsnote')}
+      ${avgInputHtml(subj, 'e', 'Erfahrungsnote', 'z.B. 4.37')}
+      <p class="exam-label">Prüfungsnoten</p>
       <div class="exam-row">
         ${stepperHtml(subj, 's')}
         ${stepperHtml(subj, 'm')}
       </div>
-      <dl class="derived">
-        <div><dt>Prüfungsschnitt</dt><dd data-out="p">–</dd></div>
-        <div><dt>Fachschnitt</dt><dd data-out="f">–</dd></div>
-        <div><dt>Punkte</dt><dd data-out="pts">–</dd></div>
-      </dl>
-      <div data-out="round"></div>
+      <div data-out="calc"></div>
     </article>`).join('');
 
   $('#other-list').innerHTML = OTHERS.map((subj) => `
     <div class="other-row" data-subject="${subj.id}">
       <div class="other-title">${subjectTitle(subj)}</div>
-      ${avgInputHtml(subj, 'z', `Zeugnisnote ${esc(subj.label)}`)}
-      <div class="other-out">
-        <span class="pts" data-out="pts"></span>
-      </div>
+      ${avgInputHtml(subj, 'z', `Zeugnisnote ${esc(subj.label)}`, '–')}
+      <div class="other-out"><span data-out="pts"></span></div>
     </div>`).join('');
+
+  // In den Zeilen "Weitere Faecher" Fehler/Hinweis unter die ganze Zeile verschieben
+  for (const row of document.querySelectorAll('.other-row')) {
+    const field = row.querySelector('.avg-field');
+    row.append(field.querySelector('.field-error'), field.querySelector('.field-note'));
+  }
 }
 
 /** Schreibt den Zustand in die Eingabefelder (beim Start / nach Import / Reset). */
@@ -172,47 +181,60 @@ function fillInputs() {
     }
   }
   $('#use-entered').checked = state.useEntered;
+  $('#intro').hidden = state.introHidden;
 }
 
 /* ------------------------------------------------------------------ */
-/* Darstellung                                                         */
+/* Noten-Tab                                                           */
 /* ------------------------------------------------------------------ */
 
 function renderAvgField(id, kind, rawStr) {
   const input = $(`#${id}-${kind}`);
   const err = $(`#${id}-${kind}-err`);
-  const out = $(`#${id}-${kind}-round`);
+  const note = $(`#${id}-${kind}-note`);
   const p = parseAverage(rawStr);
-  if (p.empty) {
+  if (p.empty || p.ok) {
     input.removeAttribute('aria-invalid');
     err.textContent = '';
-    out.textContent = '';
-    out.className = 'rounded';
-  } else if (!p.ok) {
+  } else {
     input.setAttribute('aria-invalid', 'true');
     err.textContent = p.error;
-    out.textContent = '';
-    out.className = 'rounded';
-  } else {
-    input.removeAttribute('aria-invalid');
-    err.textContent = '';
-    out.textContent = `→ ${fG(p.halves)}`;
-    out.className = `rounded ${gradeClass(p.halves)}`;
-    out.title = 'Auf die nächste halbe Note gerundet (x.25 und x.75 werden aufgerundet)';
   }
+  // Hinweis nur, wenn wirklich gerundet wurde (z.B. 4.37 -> 4.5)
+  const exact = p.ok && Number(String(rawStr).trim().replace(',', '.')) * 2 === p.halves;
+  note.innerHTML = p.ok && !exact ? `zählt als <strong>${fG(p.halves)}</strong>` : '';
 }
 
-function roundInfoHtml(s) {
-  if (!s.tie) return '';
+function pointsChip(h, long) {
+  if (h == null) return '';
+  if (h === 0) return long ? '' : '<span class="chip" title="keine Plus- oder Mangelpunkte">0</span>';
+  const cls = h > 0 ? 'is-good' : 'is-bad';
+  const text = long ? (h > 0 ? `+${plusWord(h)}` : minusWord(-h)) : signed(h);
+  const title = h > 0 ? plusWord(h) : minusWord(-h);
+  return `<span class="chip ${cls}" title="${title}">${text}</span>`;
+}
+
+function calcHtml(s) {
+  if (s.g == null) {
+    if (s.eH != null) return '<p class="field-note calc-wait">Die Maturanote erscheint, sobald beide Prüfungsnoten da sind.</p>';
+    return '';
+  }
   const up = s.dir > 0;
   const lower = fG(Math.floor(s.f8 / 4)), upper = fG(Math.floor(s.f8 / 4) + 1);
+  const tieChip = s.tie ? `<span class="chip is-info">${up ? '↑ aufgerundet' : '↓ abgerundet'}</span>` : '';
+  const tieNote = s.tie
+    ? `<p class="calc-note">${fF(s.f8)} liegt genau zwischen ${lower} und ${upper}. Dann wird <strong>in Richtung Prüfung</strong> gerundet:
+       Deine Prüfung (${fP(s.S)}) war ${up ? 'besser' : 'schlechter'} als die Erfahrungsnote (${fG(s.eH)}), also ${up ? `auf ${upper} aufgerundet` : `auf ${lower} abgerundet`}.</p>`
+    : '';
   return `
-    <details class="round-info">
-      <summary><span aria-hidden="true">${up ? '↑' : '↓'}</span> ${fF(s.f8)} wurde ${up ? 'aufgerundet' : 'abgerundet'} – warum?</summary>
-      <p>Der Fachschnitt ${fF(s.f8)} liegt genau zwischen ${lower} und ${upper}. In diesem Fall wird
-      <strong>in Richtung Maturaprüfung</strong> gerundet: Dein Prüfungsschnitt (${fP(s.S)}) ist
-      ${up ? 'höher' : 'tiefer'} als die Erfahrungsnote (${fG(s.eH)}), also wird
-      ${up ? `auf ${upper} aufgerundet` : `auf ${lower} abgerundet`}.</p>
+    <details class="calc">
+      <summary>So wird gerechnet ${pointsChip(s.pointsH, true)} ${tieChip}</summary>
+      <div class="calc-steps">
+        <div><span>Prüfung: (${fGs(s.s)} + ${fGs(s.m)}) ÷ 2</span><b>${fP(s.S)}</b></div>
+        <div><span>Fach: (${fG(s.eH)} + ${fP(s.S)}) ÷ 2</span><b>${fF(s.f8)}</b></div>
+        <div><span>Auf halbe Note gerundet</span><b>${fG(s.g)}</b></div>
+      </div>
+      ${tieNote}
     </details>`;
 }
 
@@ -225,42 +247,25 @@ function renderSubjects(ev) {
       const badge = $('[data-out="badge"]', row);
       badge.textContent = s.g == null ? '–' : fG(s.g);
       badge.className = `grade-badge ${gradeClass(s.g)}`;
-      badge.setAttribute('aria-label', s.g == null ? 'Maturanote noch offen' : `Maturanote ${fG(s.g)}`);
-      $('[data-out="p"]', row).textContent = s.S == null ? '–' : fP(s.S);
-      $('[data-out="f"]', row).textContent = s.f8 == null ? '–' : fF(s.f8);
-      const pts = $('[data-out="pts"]', row);
-      pts.textContent = s.pointsH == null ? '–' : signed(s.pointsH);
-      pts.className = gradeClass(s.g);
-      $('[data-out="round"]', row).innerHTML = s.g == null ? '' : roundInfoHtml(s);
+      $('[data-out="calc"]', row).innerHTML = calcHtml(s);
     } else {
       renderAvgField(s.id, 'z', r.z);
-      const pts = $('[data-out="pts"]', row);
-      pts.textContent = s.pointsH == null ? '' : signed(s.pointsH);
-      pts.className = `pts ${gradeClass(s.g)}`;
+      $('[data-out="pts"]', row).innerHTML = pointsChip(s.pointsH, false);
     }
   }
+  const done = TOTAL_FIELDS - ev.missing;
+  $('#progress-text').textContent = `${done} von ${TOTAL_FIELDS} Noten`;
+  $('#progress-fill').style.width = `${Math.round((done / TOTAL_FIELDS) * 100)}%`;
 }
 
-function reserveText(h) {
-  // Halbe -> "1.5 Pluspunkte" / "1 Pluspunkt"
-  return `${fPts(h)} ${h === 2 ? 'Pluspunkt' : 'Pluspunkte'}`;
-}
-
-function verdictReason(j) {
-  if (j.passed) return '';
-  if (!j.compOk && !j.countOk) return 'Kompensation nicht erfüllt <em>und</em> zu viele Noten unter 4.';
-  if (!j.compOk) return `Kompensation nicht erfüllt: Du hast ${fPts(j.plusH)} Pluspunkte, brauchst aber ${fPts(RULES.compensationFactor * j.minusH)} (${RULES.compensationFactor} × ${fPts(j.minusH)} Mangelpunkte).`;
-  return `Zu viele Noten unter 4: ${j.below} statt höchstens ${RULES.maxBelowPassMark}.`;
-}
-
-function statsHtml(j) {
-  return `
-    <dl class="stats">
-      <div><dt>Pluspunkte</dt><dd>${fPts(j.plusH)}</dd></div>
-      <div><dt>Mangelpunkte</dt><dd>${fPts(j.minusH)}</dd></div>
-      <div><dt>Noten unter 4</dt><dd>${j.below} <span class="muted">/ max. ${RULES.maxBelowPassMark}</span></dd></div>
-      <div><dt>Durchschnitt</dt><dd>${num(j.sumH / 2 / j.count, true)}</dd></div>
-    </dl>`;
+function failSentence(j) {
+  const parts = [];
+  if (!j.compOk) {
+    const miss = -j.reserveH;
+    parts.push(miss === 2 ? 'Dir fehlt <strong>1 Pluspunkt</strong>.' : `Dir fehlen <strong>${fPts(miss)} Pluspunkte</strong>.`);
+  }
+  if (!j.countOk) parts.push(`Du hast <strong>${j.below} Noten unter 4</strong>, erlaubt sind höchstens ${MAXB}.`);
+  return parts.join(' ');
 }
 
 function renderResult(ev) {
@@ -269,64 +274,121 @@ function renderResult(ev) {
   const who = state.name.trim() ? `<p class="result-for">Resultat für ${esc(state.name.trim())}</p>` : '';
   if (!ev.complete) {
     const n = ev.missing;
-    const total = RULES.subjects.reduce((a, s) => a + (s.exam ? 3 : 1), 0);
-    const pct = Math.round(((total - n) / total) * 100);
     const need = whatDoINeed(rawToValues(state.raw));
     card.className = 'card result-card is-pending';
     card.innerHTML = `${who}
-      <p class="verdict">Noch ${n} ${plural(n, 'Note fehlt', 'Noten fehlen')}</p>
-      <div class="progress" role="progressbar" aria-label="Eingegebene Noten" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${total - n}"><span style="width:${pct}%"></span></div>
-      <p class="muted">${total - n} von ${total} Noten eingegeben.</p>
-      ${need.status === 'ok' ? `<p>Dir fehlen nur noch Prüfungsnoten. <button type="button" class="link-btn" data-goto="brauche">Was brauchst du darin mindestens?</button></p>` : ''}`;
+      <p class="card-kicker">Resultat</p>
+      <p class="pending-big">Noch ${n} ${plural(n, 'Note fehlt', 'Noten fehlen')}</p>
+      <p class="muted">Sobald alle ${TOTAL_FIELDS} Noten drin sind, siehst du hier, ob es reicht.</p>
+      ${need.status === 'ok' ? `<p>Es fehlen nur noch Prüfungsnoten. <button type="button" class="link-btn" data-goto="brauche">Schau, was du darin brauchst →</button></p>` : ''}`;
     bar.className = 'status-bar is-pending';
-    bar.innerHTML = `<span>Noch ${n} ${plural(n, 'Note fehlt', 'Noten fehlen')}</span><span class="status-more">Details</span>`;
+    bar.innerHTML = `<span>Noch ${n} ${plural(n, 'Note fehlt', 'Noten fehlen')}</span><span class="status-more">${TOTAL_FIELDS - n}/${TOTAL_FIELDS}</span>`;
     return;
   }
   const j = ev.result;
   const ok = j.passed;
+  const left = j.belowLeft;
+  const leftText = left > 0 ? `Noch ${left} ${plural(left, 'Note', 'Noten')} unter 4 erlaubt.`
+    : left === 0 ? 'Keine weitere Note unter 4 erlaubt.' : `${-left} ${plural(-left, 'Note', 'Noten')} zu viel.`;
+  const sentence = ok
+    ? (j.minusH === 0
+      ? `Du hast keine einzige Note unter 4. Reserve: <strong>${plusWord(j.reserveH)}</strong>.`
+      : `Deine Pluspunkte gleichen die Mangelpunkte doppelt aus. Reserve: <strong>${plusWord(j.reserveH)}</strong>.`)
+    : failSentence(j);
   card.className = `card result-card ${ok ? 'is-ok' : 'is-bad'}`;
-  const reserve = j.reserveH >= 0 ? `Reserve: <strong>${reserveText(j.reserveH)}</strong>` : (-j.reserveH === 2 ? 'Es fehlt <strong>1 Pluspunkt</strong>' : `Es fehlen <strong>${fPts(-j.reserveH)} Pluspunkte</strong>`);
-  const belowTxt = j.belowLeft > 0
-    ? `Noch <strong>${j.belowLeft} ${plural(j.belowLeft, 'Note', 'Noten')} unter 4</strong> erlaubt`
-    : j.belowLeft === 0 ? '<strong>Keine weitere Note unter 4</strong> erlaubt'
-      : `<strong>${-j.belowLeft} ${plural(-j.belowLeft, 'Note', 'Noten')} zu viel</strong> unter 4`;
   card.innerHTML = `${who}
-    <p class="verdict"><span class="verdict-icon" aria-hidden="true">${ok ? '✓' : '!'}</span>${ok ? 'Bestehensnormen erfüllt' : 'Matura gefährdet!'}</p>
-    ${ok ? '' : `<p class="reason">${verdictReason(j)}</p>`}
-    <ul class="buffer">
-      <li class="${j.compOk ? 'is-ok' : 'is-bad'}">${reserve}</li>
-      <li class="${j.countOk ? 'is-ok' : 'is-bad'}">${belowTxt}</li>
+    <div class="verdict-row">
+      <span class="verdict-icon" aria-hidden="true">${ok ? '✓' : '!'}</span>
+      <p class="verdict">${ok ? 'Bestehensnormen erfüllt' : 'Matura gefährdet!'}</p>
+    </div>
+    <p class="verdict-text">${sentence}</p>
+    <ul class="rules">
+      <li class="${j.compOk ? 'is-ok' : 'is-bad'}">
+        <span class="rule-icon" aria-hidden="true">${j.compOk ? '✓' : '✕'}</span>
+        <span><span class="rule-title">Mangelpunkte doppelt ausgeglichen</span>
+        <span class="rule-detail">${fPts(j.plusH)} Pluspunkte, nötig sind ${fPts(FACTOR * j.minusH)}
+        (${FACTOR} × ${minusWord(j.minusH)})</span></span>
+      </li>
+      <li class="${j.countOk ? 'is-ok' : 'is-bad'}">
+        <span class="rule-icon" aria-hidden="true">${j.countOk ? '✓' : '✕'}</span>
+        <span><span class="rule-title">Höchstens ${MAXB} Noten unter 4</span>
+        <span class="rule-detail">Du hast ${j.below}. ${leftText}</span></span>
+      </li>
     </ul>
-    ${statsHtml(j)}
-    <p class="muted small">Bestanden, wenn Pluspunkte ≥ ${RULES.compensationFactor} × Mangelpunkte und höchstens ${RULES.maxBelowPassMark} Noten unter 4.</p>`;
+    <p class="result-meta"><span>Durchschnitt <b>${num(j.sumH / 2 / j.count, true)}</b></span><span>Pluspunkte <b>${fPts(j.plusH)}</b></span><span>Mangelpunkte <b>${fPts(j.minusH)}</b></span></p>
+    <details class="explain">
+      <summary>Was heisst das?</summary>
+      <p>Jede Note <strong>über 4</strong> gibt Pluspunkte (eine 5 = 1 Pluspunkt). Jede Note <strong>unter 4</strong> gibt Mangelpunkte (eine 3.5 = 0.5 Mangelpunkte).</p>
+      <p>Bestanden hast du, wenn du mindestens <strong>${FACTOR}-mal so viele Pluspunkte</strong> wie Mangelpunkte hast und <strong>höchstens ${MAXB} Noten unter 4</strong>.</p>
+    </details>`;
   bar.className = `status-bar ${ok ? 'is-ok' : 'is-bad'}`;
-  bar.innerHTML = `<span><span aria-hidden="true">${ok ? '✓' : '!'}</span> ${ok ? 'Bestehensnormen erfüllt' : 'Matura gefährdet!'}</span><span class="status-more">${j.reserveH >= 0 ? `+${fPts(j.reserveH)} Reserve` : `−${fPts(-j.reserveH)} Pluspunkte`}</span>`;
+  bar.innerHTML = `<span><span aria-hidden="true">${ok ? '✓' : '!'}</span> ${ok ? 'Bestehensnormen erfüllt' : 'Matura gefährdet!'}</span><span class="status-more">${j.reserveH >= 0 ? `+${fPts(j.reserveH)} Reserve` : `${fPts(-j.reserveH)} ${-j.reserveH === 2 ? 'Pluspunkt fehlt' : 'Pluspunkte fehlen'}`}</span>`;
 }
 
-/* ---------------- Was brauche ich? ---------------- */
+/* ------------------------------------------------------------------ */
+/* Bausteine fuer "Was brauche ich?" und "Worst Case"                   */
+/* ------------------------------------------------------------------ */
+
+/** Grosse Notenskala 1..6 mit Markierung bei minH (in Halben). */
+function scaleHtml(minH) {
+  const p = pos(minH / 2);
+  return `
+    <div class="scale" aria-hidden="true">
+      <div class="scale-bar">
+        <span class="scale-good" style="left:${p}%"></span>
+        <span class="scale-mark" style="left:${p}%">${fGs(minH)}</span>
+      </div>
+      <div class="scale-ticks"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span></div>
+      <div class="scale-legend"><span class="legend-good">reicht</span><span class="legend-bad">zu tief</span></div>
+    </div>`;
+}
+
+/** Kleine Skala: gruen ab Pruefungsschnitt minNote, Strich bei der Erfahrungsnote. */
+function miniScaleHtml(minNote, eNote) {
+  return `
+    <div class="mini-scale" aria-hidden="true">
+      <span class="scale-good" style="left:${pos(minNote)}%; position:absolute; top:0; bottom:0; right:0"></span>
+      <span class="mini-e" style="left:${pos(eNote)}%"></span>
+    </div>`;
+}
 
 function missingBaseHtml(ids) {
-  const names = ids.map((id) => `<li>${label(id)}${SUBJ[id].exam ? ' (Erfahrungsnote)' : ''}</li>`).join('');
+  const names = ids.map((id) => `<li>${label(id)}${SUBJ[id].exam ? ' · Erfahrungsnote' : ''}</li>`).join('');
   return `
     <div class="card notice">
-      <p><strong>Zuerst brauche ich alle Erfahrungsnoten und die Noten ohne Prüfung.</strong> Es ${ids.length === 1 ? 'fehlt' : 'fehlen'} noch:</p>
+      <p class="card-title">Zuerst fehlen noch ein paar Noten</p>
+      <p class="muted">Dafür brauche ich alle Erfahrungsnoten und alle Noten ohne Prüfung. Es ${ids.length === 1 ? 'fehlt' : 'fehlen'}:</p>
       <ul class="chips">${names}</ul>
       <button type="button" class="btn btn-primary" data-goto="noten" data-focus="${ids[0]}">Noten eintragen</button>
     </div>`;
 }
 
-function needSubjectText(it) {
-  const L = `<strong>${label(it.id)}</strong>`;
+/* ---------------- Was brauche ich? ---------------- */
+
+function needItemHtml(it) {
+  const L = label(it.id);
+  let value, small, text, cls = '';
   if (it.free === 2) {
-    if (it.always) return `In ${L} bestehst du sicher, sogar mit einer 1 schriftlich und mündlich.`;
-    if (it.never) return `In ${L} reicht es nicht, selbst mit einer 6 schriftlich und mündlich.`;
-    return `Mit den restlichen Noten wie eingegeben brauchst du in ${L} mindestens einen <strong>Prüfungsschnitt von ${fP(it.minS)}</strong> zum Bestehen, z.B. schriftlich ${fGs(it.split.s)} und mündlich ${fGs(it.split.m)} (Maturanote ${fG(it.grade.g)}).`;
+    if (it.always) { value = '1'; small = 'reicht sicher'; text = 'Sogar mit 1 und 1 bestehst du.'; cls = 'is-ok'; }
+    else if (it.never) { value = '–'; small = 'reicht nicht'; text = 'Selbst mit 6 und 6 reicht es nicht.'; cls = 'is-bad'; }
+    else {
+      value = `Ø ${fP(it.minS)}`; small = 'mindestens';
+      text = `z.B. schriftlich <strong>${fGs(it.split.s)}</strong> und mündlich <strong>${fGs(it.split.m)}</strong> → Maturanote ${fG(it.grade.g)}`;
+    }
+  } else {
+    const have = it.s != null ? `schriftlich ${fGs(it.s)}` : `mündlich ${fGs(it.m)}`;
+    const need = it.s != null ? 'mündlich' : 'schriftlich';
+    if (it.always) { value = '1'; small = `${need} reicht sicher`; text = `Du hast ${have}. ${need[0].toUpperCase() + need.slice(1)} reicht sogar eine 1.`; cls = 'is-ok'; }
+    else if (it.never) { value = '–'; small = 'reicht nicht'; text = `Du hast ${have}. Selbst mit einer 6 ${need} reicht es nicht.`; cls = 'is-bad'; }
+    else {
+      value = fGs(it.minOpenH); small = `${need} mind.`;
+      text = `Du hast ${have} → Maturanote ${fG(it.grade.g)}`;
+    }
   }
-  const have = it.s != null ? `schriftlich ${fGs(it.s)}` : `mündlich ${fGs(it.m)}`;
-  const need = it.s != null ? 'mündlich' : 'schriftlich';
-  if (it.always) return `In ${L} hast du ${have}. ${need[0].toUpperCase() + need.slice(1)} reicht sogar eine 1.`;
-  if (it.never) return `In ${L} hast du ${have}. Selbst mit einer 6 ${need} reicht es nicht.`;
-  return `Mit den restlichen Noten wie eingegeben brauchst du in ${L} ${need} mindestens eine <strong>${fGs(it.minOpenH)}</strong> zum Bestehen (du hast ${have}, Maturanote dann ${fG(it.grade.g)}).`;
+  return `<li class="subject-item ${cls}">
+      <div class="si-head"><span class="si-name">${L}</span><span class="si-value"><small>${small}</small>${value}</span></div>
+      <p class="si-text">${text}</p>
+    </li>`;
 }
 
 function renderNeed(values) {
@@ -334,36 +396,42 @@ function renderNeed(values) {
   const r = whatDoINeed(values);
   if (r.status === 'incomplete') { out.innerHTML = missingBaseHtml(r.missingBase); return; }
   if (r.status === 'noOpen') {
-    out.innerHTML = `<div class="card notice"><p>Du hast schon alle Prüfungsnoten eingetragen. Dein Resultat siehst du bei den Noten.</p>
-      <button type="button" class="btn" data-goto="noten">Zum Resultat</button></div>`;
+    out.innerHTML = `<div class="card notice"><p class="card-title">Alle Prüfungsnoten sind schon da</p>
+      <p class="muted">Dein Resultat siehst du bei den Noten.</p>
+      <button type="button" class="btn btn-primary" data-goto="noten">Zum Resultat</button></div>`;
     return;
   }
   const u = r.uniform;
   const open = r.freeSlots;
+  const openWord = `${open} offenen ${plural(open, 'Prüfung', 'Prüfungen')}`;
   let overall;
   if (u.always) {
-    overall = `<p class="big-answer is-ok">Du bestehst sicher.</p><p>Sogar mit lauter 1en in den ${open} offenen ${plural(open, 'Prüfung', 'Prüfungen')} reicht es.</p>`;
+    overall = `<div class="card answer-card verdict-card is-ok">
+      <p class="card-kicker">Alle offenen Prüfungen gleich</p>
+      <p class="big-answer is-ok">Du bestehst sicher</p>
+      <p>Sogar mit lauter 1en in den ${openWord} reicht es.</p></div>`;
   } else if (u.never) {
-    overall = `<p class="big-answer is-bad">Bestehen ist nicht mehr möglich.</p><p>Selbst mit lauter 6en in den ${open} offenen ${plural(open, 'Prüfung', 'Prüfungen')} reicht es nicht. ${verdictReason(u.judge)}</p>`;
+    overall = `<div class="card answer-card verdict-card is-bad">
+      <p class="card-kicker">Alle offenen Prüfungen gleich</p>
+      <p class="big-answer is-bad">Es reicht leider nicht mehr</p>
+      <p>Selbst mit lauter 6en in den ${openWord} reicht es nicht. ${failSentence(u.judge)}</p></div>`;
   } else {
-    overall = `<p class="big-answer">Mindestens eine <strong>${fGs(u.minH)}</strong></p>
-      <p>${open === 1 ? 'In der offenen Prüfung' : `Wenn alle ${open} offenen Prüfungen gleich ausfallen,`} brauchst du mindestens eine ${fGs(u.minH)}.
-      ${open === 1 ? `Mit einer ${fGs(u.minH - 1)}` : `Bei ${fGs(u.minH - 1)} überall`} wärst du gefährdet.</p>`;
+    overall = `<div class="card answer-card">
+      <p class="card-kicker">Alle offenen Prüfungen gleich</p>
+      <p class="big-answer">Du brauchst ${open === 1 ? '' : 'überall '}mindestens eine <em>${fGs(u.minH)}</em></p>
+      ${scaleHtml(u.minH)}
+      <p class="muted">${open === 1 ? `Mit einer ${fGs(u.minH - 1)}` : `Mit ${fGs(u.minH - 1)} in allen ${openWord}`} wärst du gefährdet.</p>
+    </div>`;
   }
-  const others = r.perSubject.some((x) => x.othersAssumed)
-    ? '<p class="muted small">Annahme pro Fach: In den anderen offenen Prüfungen schreibst du genau deine Erfahrungsnote.</p>'
+  const assume = r.perSubject.some((x) => x.othersAssumed)
+    ? '<p class="assume">Annahme: In den anderen offenen Prüfungen schreibst du genau deine Erfahrungsnote.</p>'
     : '';
-  out.innerHTML = `
+  out.innerHTML = `${overall}
     <div class="card">
-      <h3 class="card-title">Alle offenen Prüfungen gleich</h3>
-      ${overall}
-    </div>
-    <div class="card">
-      <h3 class="card-title">Pro Fach</h3>
-      ${others}
-      <ul class="need-list">
-        ${r.perSubject.map((it) => `<li class="${it.never ? 'is-bad' : it.always ? 'is-ok' : ''}">${needSubjectText(it)}</li>`).join('')}
-      </ul>
+      <p class="card-kicker">Pro Fach</p>
+      <p>Mit den restlichen Noten wie eingegeben brauchst du mindestens:</p>
+      ${assume}
+      <ul class="subject-list">${r.perSubject.map(needItemHtml).join('')}</ul>
     </div>`;
 }
 
@@ -371,10 +439,9 @@ function renderNeed(values) {
 
 function marginText(it) {
   const q = it.marginQ;
-  const E = fG(it.eH);
-  if (q > 0) return `${num(q / 4, false)} unter deiner Erfahrungsnote (${E})`;
-  if (q === 0) return `genau deine Erfahrungsnote (${E})`;
-  return `${num(-q / 4, false)} über deiner Erfahrungsnote (${E})`;
+  if (q > 0) return `${num(q / 4, false)} unter deiner Erfahrungsnote`;
+  if (q === 0) return 'genau deine Erfahrungsnote';
+  return `${num(-q / 4, false)} über deiner Erfahrungsnote`;
 }
 
 function renderWorst(values) {
@@ -382,44 +449,45 @@ function renderWorst(values) {
   const w = worstCase(values, RULES, { useEntered: state.useEntered });
   if (w.status === 'incomplete') { out.innerHTML = missingBaseHtml(w.missingBase); return; }
   if (w.status === 'noFree') {
-    out.innerHTML = `<div class="card notice"><p>Alle Prüfungsnoten sind eingetragen, es gibt nichts mehr zu variieren.
-      Schalte «Bereits eingetragene Prüfungsnoten berücksichtigen» aus, um alle Prüfungen durchzuspielen.</p></div>`;
+    out.innerHTML = `<div class="card notice"><p class="card-title">Nichts mehr durchzuspielen</p>
+      <p class="muted">Alle Prüfungsnoten sind eingetragen. Schalte den Schalter oben aus, um alle Prüfungen durchzuspielen.</p></div>`;
     return;
   }
   const n = w.freeSlots;
-  const allWord = state.useEntered ? `in allen ${n} offenen ${plural(n, 'Prüfung', 'Prüfungen')}` : `in allen ${n} Prüfungen (schriftlich + mündlich)`;
+  const allWord = state.useEntered ? `allen ${n} offenen ${plural(n, 'Prüfung', 'Prüfungen')}` : `allen ${n} Prüfungen`;
 
   if (w.status === 'never') {
     const j = w.extremes.atMax;
     const reasons = [];
     if (!j.countOk) {
       reasons.push(`<li><strong>Zu viele Noten unter 4:</strong> Selbst mit lauter 6en hast du ${j.below} Noten unter 4
-        (${w.belowEvenAtMax.map((b) => `${label(b.id)} ${fG(b.g)}`).join(', ')}). Erlaubt sind höchstens ${RULES.maxBelowPassMark}.</li>`);
+        (${w.belowEvenAtMax.map((b) => `${label(b.id)} ${fG(b.g)}`).join(', ')}). Erlaubt sind höchstens ${MAXB}.</li>`);
     }
     if (!j.compOk) {
-      reasons.push(`<li><strong>Kompensation nicht erfüllt:</strong> Mit lauter 6en hättest du ${fPts(j.plusH)} Pluspunkte,
-        bräuchtest aber ${fPts(RULES.compensationFactor * j.minusH)} (${RULES.compensationFactor} × ${fPts(j.minusH)} Mangelpunkte).</li>`);
+      reasons.push(`<li><strong>Zu wenig Pluspunkte:</strong> Mit lauter 6en hättest du ${fPts(j.plusH)} Pluspunkte,
+        bräuchtest aber ${fPts(FACTOR * j.minusH)} (${FACTOR} × ${minusWord(j.minusH)}).</li>`);
     }
-    out.innerHTML = `<div class="card verdict-card is-bad">
-      <p class="big-answer is-bad">Selbst mit lauter 6en bestehst du nicht.</p>
+    out.innerHTML = `<div class="card answer-card verdict-card is-bad">
+      <p class="big-answer is-bad">Selbst mit lauter 6en reicht es nicht</p>
       <p>Daran liegt es:</p><ul class="reasons">${reasons.join('')}</ul></div>`;
     return;
   }
 
   if (w.status === 'always') {
-    out.innerHTML = `<div class="card verdict-card is-ok">
-      <p class="big-answer is-ok">Du bestehst in jedem Fall.</p>
-      <p>Sogar mit lauter 1en ${allWord} sind die Bestehensnormen erfüllt.</p></div>`;
+    out.innerHTML = `<div class="card answer-card verdict-card is-ok">
+      <p class="big-answer is-ok">Du bestehst in jedem Fall</p>
+      <p>Sogar mit lauter 1en in ${allWord} reicht es.</p></div>`;
     return;
   }
 
-  // 1. Einheitlich
+  // 1. Ueberall gleich
   const u = w.uniform;
   const uniformHtml = `
-    <div class="card">
-      <h3 class="card-title"><span class="step-no">1</span> Überall die gleiche Note</h3>
-      <p class="big-answer">Bis <strong>${fGs(u.minH)}</strong> darfst du runter</p>
-      <p>Wenn du ${allWord} die gleiche Note schreibst, darfst du bis ${fGs(u.minH)} runter und bestehst noch.
+    <div class="card answer-card">
+      <p class="card-kicker">1 · Überall die gleiche Note</p>
+      <p class="big-answer">Du darfst bis <em>${fGs(u.minH)}</em> runter</p>
+      ${scaleHtml(u.minH)}
+      <p class="muted">Wenn du in ${allWord} die gleiche Note schreibst, reicht es bis ${fGs(u.minH)}.
       Bei ${fGs(u.minH - 1)} überall wärst du gefährdet.</p>
     </div>`;
 
@@ -427,36 +495,53 @@ function renderWorst(values) {
   const rank = w.ranking;
   const topKey = rank[0].rankKey, bottomKey = rank[rank.length - 1].rankKey;
   const spread = rank.length > 1 && topKey > bottomKey;
+  // Labels nur, wenn genau ein Fach vorne bzw. hinten liegt (sonst wird es unuebersichtlich)
+  const single = (key) => rank.filter((x) => x.rankKey === key).length === 1;
+  const tagTop = spread && single(topKey), tagBottom = spread && single(bottomKey);
   let place = 0;
   const items = rank.map((it, i) => {
-    // gleicher Spielraum = gleicher Rang
     if (i === 0 || it.rankKey !== rank[i - 1].rankKey) place = i + 1;
     let tag = '';
-    if (spread && it.rankKey === topKey) tag = '<span class="tag is-ok">Hier hast du am meisten Spielraum</span>';
-    else if (spread && it.rankKey === bottomKey) tag = '<span class="tag is-bad">Hier darfst du dir am wenigsten leisten</span>';
-    let body;
-    if (it.never) body = `Selbst mit 6 und 6 reicht es nicht, wenn du sonst deine Erfahrungsnoten schreibst.`;
-    else if (it.always) body = `Sogar mit ${it.free === 2 ? '1 und 1' : 'einer 1'} bestehst du noch (Prüfungsschnitt ${fP(it.minS)}).`;
-    else body = `Tiefster Prüfungsschnitt: <strong>${fP(it.minS)}</strong>, z.B. schriftlich ${fGs(it.split.s)} / mündlich ${fGs(it.split.m)}
-      → Maturanote ${fG(it.grade.g)}. Das ist ${marginText(it)}.`;
-    return `<li class="rank-item ${it.never ? 'is-bad' : ''}">
-        <div class="rank-head"><span class="rank-no" aria-label="Rang ${place}">${place}</span><strong>${label(it.id)}</strong>${tag}</div>
-        <p>${body}</p></li>`;
+    if (tagTop && it.rankKey === topKey) tag = '<span class="tag is-ok">am meisten Spielraum</span>';
+    else if (tagBottom && it.rankKey === bottomKey) tag = '<span class="tag is-bad">am wenigsten Spielraum</span>';
+    const E = it.eH / 2;
+    let value, small, text, bar, cls = '';
+    if (it.never) {
+      value = '–'; small = 'reicht nicht'; cls = 'is-bad'; bar = '';
+      text = 'Selbst mit 6 und 6 reicht es nicht, wenn du sonst deine Erfahrungsnoten schreibst.';
+    } else if (it.always) {
+      value = fP(it.minS); small = 'sogar 1 geht'; cls = 'is-ok';
+      text = `Sogar mit ${it.free === 2 ? '1 und 1' : 'einer 1'} reicht es noch.`;
+      bar = miniScaleHtml(it.minS / 4, E);
+    } else {
+      value = `Ø ${fP(it.minS)}`; small = 'tiefstens';
+      text = `z.B. ${fGs(it.split.s)} und ${fGs(it.split.m)} → Maturanote ${fG(it.grade.g)}. Das ist ${marginText(it)} (${fG(it.eH)}).`;
+      bar = miniScaleHtml(it.minS / 4, E);
+    }
+    return `<li class="subject-item ${cls}">
+        <div class="si-head">
+          <span class="si-name"><span class="rank-no" aria-label="Rang ${place}">${place}</span>${label(it.id)} ${tag}</span>
+          <span class="si-value"><small>${small}</small>${value}</span>
+        </div>
+        ${bar}
+        <p class="si-text">${text}</p>
+      </li>`;
   }).join('');
-  const normalWarn = w.normalPasses ? '' : `<p class="warn">Achtung: Selbst wenn du überall genau deine Erfahrungsnote schreibst, bestehst du nicht.
-    In mindestens einem Fach musst du also besser als deine Erfahrungsnote sein.</p>`;
+  const normalWarn = w.normalPasses ? '' : `<p class="warn">Achtung: Selbst wenn du überall genau deine Erfahrungsnote schreibst, reicht es nicht.
+    Du musst also irgendwo besser sein als deine Erfahrungsnote.</p>`;
   const allAlways = rank.every((it) => it.always);
   const summary = allAlways
-    ? '<p class="big-answer is-ok">Viel Luft</p><p>In jedem Fach einzeln dürftest du sogar zwei 1er schreiben, solange die anderen Prüfungen wie deine Erfahrungsnote ausfallen.</p>'
+    ? '<p><strong>Viel Luft:</strong> In jedem Fach einzeln dürftest du sogar zwei 1er schreiben.</p>'
     : !spread && rank.length > 1 && !rank[0].never
       ? '<p>In allen Fächern hast du gleich viel Spielraum.</p>'
       : '';
   const perSubjectHtml = `
     <div class="card">
-      <h3 class="card-title"><span class="step-no">2</span> Pro Fach, der Rest «normal»</h3>
-      <p>Wie tief darfst du in einem Fach fallen, wenn du in den anderen Prüfungsfächern genau deine Erfahrungsnote schreibst?</p>
+      <p class="card-kicker">2 · Ein Fach geht schief</p>
+      <p>Wie tief darfst du in <strong>einem</strong> Fach fallen, wenn du sonst genau deine Erfahrungsnoten schreibst?</p>
       ${normalWarn}${summary}
-      <ol class="rank-list">${items}</ol>
+      <ol class="subject-list">${items}</ol>
+      <div class="scale-legend"><span class="legend-good">reicht noch</span><span class="legend-bad">zu tief</span><span class="legend-e">deine Erfahrungsnote</span></div>
     </div>`;
 
   // 3. Absolut
@@ -468,35 +553,37 @@ function renderWorst(values) {
     const tie = r.tie ? ` <span class="tie" title="Fachschnitt ${fF(r.f8)} Richtung Prüfung ${r.dir > 0 ? 'aufgerundet' : 'abgerundet'}">${r.dir > 0 ? '↑' : '↓'}</span>` : '';
     return `<tr>
       <th scope="row">${esc(sub.label)}</th>
-      <td>${fG(r.eH)}</td>
-      <td class="${fixedS ? 'fixed' : ''}">${fGs(r.s)}${fixedS ? '*' : ''}</td>
-      <td class="${fixedM ? 'fixed' : ''}">${fGs(r.m)}${fixedM ? '*' : ''}</td>
-      <td>${fP(r.S)}</td>
+      <td>${fGs(r.s)}${fixedS ? '*' : ''}</td>
+      <td>${fGs(r.m)}${fixedM ? '*' : ''}</td>
       <td><span class="grade-pill ${gradeClass(r.g)}">${fG(r.g)}</span>${tie}</td>
     </tr>`;
   }).join('');
-  const sumLabel = state.useEntered
-    ? `Summe der ${n} offenen Prüfungsnoten: <strong>${fPts(a.costH)}</strong> (Schnitt ${num(a.costH / 2 / n, true)})`
-    : `Summe aller ${n} Prüfungsnoten: <strong>${fPts(a.totalH)}</strong> (Schnitt ${num(a.totalH / 2 / n, true)})`;
+  const avg = state.useEntered ? num(a.costH / 2 / n, true) : num(a.totalH / 2 / n, true);
+  const sumText = state.useEntered
+    ? `Summe der ${n} offenen Prüfungsnoten: ${fPts(a.costH)}`
+    : `Summe aller ${n} Prüfungsnoten: ${fPts(a.totalH)}`;
   const combos = a.combos > 1
-    ? `Es gibt <strong>${a.combos} gleich schlechte Kombinationen</strong> der Prüfungsschnitte. Dazu kannst du schriftlich und mündlich jeweils anders aufteilen, solange die Summe gleich bleibt. Hier ein möglichst ausgeglichenes Beispiel.`
-    : 'Diese Kombination der Prüfungsschnitte ist die einzige mit dieser Summe. Schriftlich und mündlich kannst du aber anders aufteilen, solange die Summe gleich bleibt.';
+    ? `Es gibt ${a.combos} gleich schlechte Kombinationen. Hier siehst du eine möglichst ausgeglichene. Schriftlich und mündlich darfst du auch anders aufteilen, solange die Summe gleich bleibt.`
+    : 'Diese Kombination ist die einzige mit dieser Summe. Schriftlich und mündlich darfst du aber anders aufteilen, solange die Summe gleich bleibt.';
   const aj = a.judge;
   const absoluteHtml = `
     <div class="card">
-      <h3 class="card-title"><span class="step-no">3</span> Absoluter Worst Case</h3>
-      <p>Die schlechteste Gesamtleistung in den Prüfungen, mit der du gerade noch bestehst. ${sumLabel}.</p>
+      <p class="card-kicker">3 · Das absolute Minimum</p>
+      <p class="big-answer">Im Schnitt <em>${avg}</em> in den Prüfungen</p>
+      <p class="muted">${sumText}. Eine halbe Note weniger irgendwo, und es reicht nicht mehr.</p>
       <div class="table-wrap">
         <table class="wc-table">
           <caption class="sr-only">Beispielkombination für den absoluten Worst Case</caption>
-          <thead><tr><th scope="col">Fach</th><th scope="col">Erf.</th><th scope="col">schr.</th><th scope="col">mündl.</th><th scope="col">Ø Prüf.</th><th scope="col">Matura</th></tr></thead>
+          <thead><tr><th scope="col">Fach</th><th scope="col">schriftlich</th><th scope="col">mündlich</th><th scope="col">Maturanote</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
-      ${state.useEntered && a.rows.some((r) => state.raw[r.id].s != null || state.raw[r.id].m != null) ? '<p class="muted small">* bereits eingetragen</p>' : ''}
-      <p>Damit hättest du ${fPts(aj.plusH)} Pluspunkte, ${fPts(aj.minusH)} Mangelpunkte und ${aj.below} ${plural(aj.below, 'Note', 'Noten')} unter 4: <strong>knapp bestanden</strong>.
-      Eine halbe Note weniger in irgendeiner ${state.useEntered ? 'offenen ' : ''}Prüfung, und es reicht nicht mehr.</p>
-      <p class="muted small">${combos}</p>
+      ${state.useEntered && a.rows.some((r) => state.raw[r.id].s != null || state.raw[r.id].m != null) ? '<p class="muted small">* schon eingetragen</p>' : ''}
+      <details class="explain">
+        <summary>Gut zu wissen</summary>
+        <p>${combos}</p>
+        <p>Damit hättest du ${fPts(aj.plusH)} Pluspunkte, ${fPts(aj.minusH)} Mangelpunkte und ${aj.below} ${plural(aj.below, 'Note', 'Noten')} unter 4.</p>
+      </details>
     </div>`;
 
   out.innerHTML = uniformHtml + perSubjectHtml + absoluteHtml;
@@ -610,7 +697,7 @@ async function share() {
   }
   try {
     await navigator.clipboard.writeText(url);
-    toast('Link kopiert. Dein Name ist nicht im Link enthalten.');
+    toast('Link kopiert. Dein Name ist nicht im Link.');
   } catch {
     await confirmDialog({
       title: 'Link teilen',
@@ -631,7 +718,7 @@ async function importFromHash() {
   if (!incoming) return;
   if (hasAnyGrade(state.raw) && !sameRaw(state.raw, incoming)) {
     const yes = await confirmDialog({
-      title: 'Noten aus Link laden?',
+      title: 'Noten aus dem Link laden?',
       text: 'Dieser Link enthält Noten. Sollen deine gespeicherten Noten damit überschrieben werden?',
       ok: 'Überschreiben',
       cancel: 'Meine Noten behalten',
@@ -677,7 +764,6 @@ function bindEvents() {
       changed();
     }
   });
-  // Formatfehler erst beim Verlassen hart anzeigen: Komma -> Punkt
   main.addEventListener('change', (e) => {
     const el = e.target;
     if (el.classList.contains('avg')) {
@@ -698,8 +784,13 @@ function bindEvents() {
     if (step) {
       const box = step.closest('.stepper');
       stepExam(box.dataset.id, box.dataset.kind, Number(step.dataset.step));
-      return;
     }
+  });
+
+  $('#intro-close').addEventListener('click', () => {
+    state.introHidden = true;
+    $('#intro').hidden = true;
+    saveState();
   });
 
   document.addEventListener('click', (e) => {
@@ -740,17 +831,17 @@ function bindEvents() {
 
   $('#reset-btn').addEventListener('click', async () => {
     const yes = await confirmDialog({
-      title: 'Alles zurücksetzen?',
+      title: 'Alles löschen?',
       text: 'Alle Noten und dein Name werden auf diesem Gerät gelöscht. Das kann nicht rückgängig gemacht werden.',
       ok: 'Ja, alles löschen',
       danger: true,
     });
     if (!yes) return;
-    state = { ...defaultState(), tab: state.tab };
+    state = { ...defaultState(), tab: state.tab, introHidden: state.introHidden };
     fillInputs();
     saveState();
     renderAll();
-    toast('Alles zurückgesetzt.');
+    toast('Alles gelöscht.');
   });
 
   window.addEventListener('hashchange', importFromHash);
@@ -762,9 +853,11 @@ function bindEvents() {
 
 function init() {
   $('#rules-note').textContent =
-    `Regeln: ${RULES.title}. Bestanden, wenn Pluspunkte ≥ ${RULES.compensationFactor} × Mangelpunkte ` +
-    `und höchstens ${RULES.maxBelowPassMark} von ${RULES.subjects.length} Noten unter ${RULES.passMark}. ` +
-    `Maturanote in Prüfungsfächern: Mittel aus Erfahrungsnote und Prüfungsschnitt; bei .25/.75 wird Richtung Prüfung gerundet.`;
+    `${RULES.title}: Bestanden, wenn Pluspunkte ≥ ${FACTOR} × Mangelpunkte ` +
+    `und höchstens ${MAXB} von ${RULES.subjects.length} Noten unter ${RULES.passMark}. ` +
+    'Maturanote in Prüfungsfächern = Mittel aus Erfahrungsnote und Prüfungsschnitt (schriftlich + mündlich ÷ 2), ' +
+    'gerundet auf halbe Noten; liegt das Mittel genau auf .25 oder .75, wird in Richtung Prüfung gerundet. ' +
+    'Erfahrungs- und Zeugnisnoten werden auf halbe Noten gerundet (x.25 und x.75 aufrunden).';
   buildInputs();
   fillInputs();
   bindEvents();

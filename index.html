@@ -6,28 +6,42 @@
   <title>Matura-Rechner · Kanti Luzern</title>
   <meta name="description" content="Prüfe mit deinen Noten, ob du die Matura bestehst – inkl. «Was brauche ich?» und Worst Case. Läuft komplett im Browser.">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#101218" media="(prefers-color-scheme: dark)">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232f5bd3'/%3E%3Cpath d='M18 33l9 9 19-20' stroke='white' stroke-width='7' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <meta name="theme-color" content="#4338ca">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%234f46e5'/%3E%3Cpath d='M18 33l9 9 19-20' stroke='white' stroke-width='7' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="assets/styles.css">
   <script type="module" src="src/app.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Zum Inhalt springen</a>
 
-  <header class="app-header">
-    <div class="wrap header-inner">
+  <header class="hero">
+    <div class="wrap hero-inner">
+      <div class="hero-logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="26" height="26"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M22 10 12 5 2 10l10 5 10-5Z M6 12v5c3 2 9 2 12 0v-5"/></svg>
+      </div>
       <div>
         <h1>Matura-Rechner</h1>
-        <p class="subtitle">Kanti Luzern · Bestehe ich die Matura?</p>
+        <p class="hero-sub">Bestehst du die Matura? Noten eintragen, fertig.</p>
       </div>
     </div>
   </header>
+
   <div class="tabs-bar">
-    <nav class="wrap tabs" role="tablist" aria-label="Bereiche">
-      <button type="button" role="tab" id="tab-noten" aria-controls="panel-noten" data-tab="noten">Noten</button>
-      <button type="button" role="tab" id="tab-brauche" aria-controls="panel-brauche" data-tab="brauche">Was brauche ich?</button>
-      <button type="button" role="tab" id="tab-worst" aria-controls="panel-worst" data-tab="worst">Worst Case</button>
+    <nav class="wrap" aria-label="Bereiche">
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" id="tab-noten" aria-controls="panel-noten" data-tab="noten">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4Z M13.5 6.5l4 4"/></svg>
+          <span>Noten</span>
+        </button>
+        <button type="button" role="tab" id="tab-brauche" aria-controls="panel-brauche" data-tab="brauche">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg>
+          <span>Was brauche ich?</span>
+        </button>
+        <button type="button" role="tab" id="tab-worst" aria-controls="panel-worst" data-tab="worst">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3Z M12 10v4 M12 17.5v.01"/></svg>
+          <span>Worst Case</span>
+        </button>
+      </div>
     </nav>
   </div>
 
@@ -36,25 +50,39 @@
     <section id="panel-noten" role="tabpanel" aria-labelledby="tab-noten" tabindex="-1">
       <div class="layout">
         <div class="inputs">
-          <div class="card name-card">
-            <label for="name-input" class="field-label">Name <span class="muted">(optional, bleibt nur auf diesem Gerät)</span></label>
-            <input id="name-input" class="text-input" type="text" autocomplete="off" maxlength="60" placeholder="z.B. Lea">
+          <div id="intro" class="card intro" hidden>
+            <h2 class="intro-title">So geht's</h2>
+            <ol class="intro-steps">
+              <li><span class="intro-no">1</span><span><strong>Erfahrungsnoten</strong> und Zeugnisnoten eintragen. Ein Schnitt wie 4.37 geht auch.</span></li>
+              <li><span class="intro-no">2</span><span><strong>Prüfungsnoten</strong> mit − und + wählen, sobald du sie kennst.</span></li>
+              <li><span class="intro-no">3</span><span>Unten siehst du sofort, ob es <strong>reicht</strong>.</span></li>
+            </ol>
+            <button type="button" id="intro-close" class="btn btn-soft">Alles klar</button>
           </div>
 
-          <h2 class="section-title">Maturaprüfungsfächer</h2>
-          <p class="hint">Erfahrungsnote: Rohschnitt (z.B. 4.37) oder halbe Note. Sie wird auf die nächste halbe Note gerundet. Prüfungen: ganze und halbe Noten.</p>
+          <div class="progress-head">
+            <span id="progress-text">0 von 24 Noten</span>
+            <div class="progress" aria-hidden="true"><span id="progress-fill"></span></div>
+          </div>
+
+          <h2 class="section-title">Prüfungsfächer</h2>
+          <p class="hint"><strong>Erfahrungsnote</strong> = dein Schnitt im Fach vor der Prüfung.</p>
           <div id="exam-list" class="exam-list"></div>
 
-          <h2 class="section-title">Fächer ohne Maturaprüfung</h2>
-          <p class="hint">Zeugnisnote als Rohschnitt oder halbe Note.</p>
+          <h2 class="section-title">Weitere Fächer</h2>
+          <p class="hint">Hier zählt nur die Zeugnisnote. Rechts: <span class="chip is-good">+</span> Pluspunkte, <span class="chip is-bad">−</span> Mangelpunkte.</p>
           <div id="other-list" class="card other-list"></div>
 
-          <div class="actions">
-            <button type="button" id="share-btn" class="btn">
-              <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
-              Link teilen
-            </button>
-            <button type="button" id="reset-btn" class="btn btn-danger-outline">Alles zurücksetzen</button>
+          <div class="card extras">
+            <label for="name-input" class="field-label">Für wen ist die Rechnung? <span class="muted">(optional, bleibt auf diesem Gerät)</span></label>
+            <input id="name-input" class="text-input" type="text" autocomplete="off" maxlength="60" placeholder="Name">
+            <div class="actions">
+              <button type="button" id="share-btn" class="btn">
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+                Link teilen
+              </button>
+              <button type="button" id="reset-btn" class="btn btn-ghost-danger">Alles löschen</button>
+            </div>
           </div>
         </div>
 
@@ -67,18 +95,18 @@
     <!-- ============ Was brauche ich? ============ -->
     <section id="panel-brauche" role="tabpanel" aria-labelledby="tab-brauche" tabindex="-1" hidden>
       <h2 class="panel-title">Was brauche ich?</h2>
-      <p class="lead">Für die Prüfungen, die du noch nicht eingetragen hast: Welche Note brauchst du mindestens, damit es reicht?</p>
+      <p class="lead">Für die Prüfungen, die du noch nicht kennst: Welche Note reicht mindestens?</p>
       <div id="need-out" aria-live="polite"></div>
     </section>
 
     <!-- ============ Worst Case ============ -->
     <section id="panel-worst" role="tabpanel" aria-labelledby="tab-worst" tabindex="-1" hidden>
       <h2 class="panel-title">Worst Case</h2>
-      <p class="lead">Wie schlecht dürfen die Maturaprüfungen schlimmstenfalls ausfallen, damit du trotzdem bestehst? Dafür zählen nur deine Erfahrungsnoten und die 9 Noten ohne Prüfung.</p>
+      <p class="lead">Wie schlecht dürfen die Prüfungen schlimmstenfalls laufen, damit es trotzdem reicht?</p>
       <label class="switch card">
         <input type="checkbox" id="use-entered" role="switch">
         <span class="switch-track" aria-hidden="true"></span>
-        <span>Bereits eingetragene Prüfungsnoten berücksichtigen <span class="muted">(nur die leeren Prüfungen werden variiert)</span></span>
+        <span>Schon eingetragene Prüfungsnoten behalten <span class="muted">(nur leere Prüfungen durchspielen)</span></span>
       </label>
       <div id="worst-out" aria-live="polite"></div>
     </section>
@@ -87,8 +115,11 @@
   <footer class="app-footer">
     <div class="wrap">
       <p><strong>Grobe Abschätzung, keine sichere Prognose. Massgebend ist das Reglement der Schule.</strong></p>
-      <p class="muted" id="rules-note"></p>
-      <p class="muted">Deine Noten bleiben in deinem Browser. Es wird nichts an einen Server geschickt.</p>
+      <details class="footer-rules">
+        <summary>Nach welchen Regeln wird gerechnet?</summary>
+        <p id="rules-note"></p>
+      </details>
+      <p class="muted">Deine Noten bleiben in deinem Browser. Nichts wird an einen Server geschickt.</p>
     </div>
   </footer>
 
