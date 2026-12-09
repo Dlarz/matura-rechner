@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Matura-Rechner – Tests</title>
+  <style>
+    body { font: 14px/1.5 ui-monospace, Consolas, monospace; margin: 1rem; }
+    .ok { color: #137333; } .fail { color: #b3261e; font-weight: bold; }
+    #summary { font-size: 1.2rem; margin: 1rem 0; }
+  </style>
+</head>
+<body>
+  <h1>Unit-Tests</h1>
+  <div id="summary">läuft …</div>
+  <pre id="log"></pre>
+  <script type="module">
+    import './calc.test.js';
+    import { run } from './harness.js';
+    const logEl = document.getElementById('log');
+    const res = await run((line) => { logEl.textContent += line + '\n'; });
+    const s = document.getElementById('summary');
+    s.textContent = `${res.passed} bestanden, ${res.failed} fehlgeschlagen`;
+    s.className = res.failed ? 'fail' : 'ok';
+    window.__testResult = res;
+  </script>
+</body>
+</html>

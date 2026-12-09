@@ -1,0 +1,11 @@
+{
+  "name": "matura-rechner",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Matura-Rechner für Kanti-Schüler/innen im Kanton Luzern (statische Web-App)",
+  "type": "module",
+  "scripts": {
+    "test": "node test/run-node.js",
+    "start": "python -m http.server 8080"
+  }
+}
